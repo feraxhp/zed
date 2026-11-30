@@ -13,7 +13,7 @@ use language_model::{
     CompactionResult, LanguageModel, LanguageModelCompletionError, LanguageModelCompletionEvent,
     LanguageModelCompletionStream, LanguageModelEffortLevel, LanguageModelId, LanguageModelName,
     LanguageModelProviderId, LanguageModelProviderName, LanguageModelRequest,
-    LanguageModelToolChoiceSupport, RateLimiter,
+    LanguageModelToolChoiceSupport, PromptCompactionStrategy, RateLimiter,
 };
 use open_ai::{
     ReasoningEffort,
@@ -534,7 +534,7 @@ fn codex_responses_request(
     if !model.supports_priority() {
         request.speed = None;
     }
-    let mut responses_request = into_open_ai_response(
+    into_open_ai_response(
         request,
         model.id(),
         model.supports_parallel_tool_calls(),
@@ -545,10 +545,7 @@ fn codex_responses_request(
             .supported_reasoning_efforts()
             .contains(&ReasoningEffort::None),
         &PROVIDER_ID,
-    )?;
-    responses_request.store = Some(false);
-    responses_request.instructions.get_or_insert_default();
-    Ok(responses_request)
+    )
 }
 
 fn codex_extra_headers(
@@ -754,9 +751,11 @@ pub fn language_model(model: &ChatGptModel) -> LanguageModel {
         supports_tools: true,
         supports_images: model.supports_images(),
         tool_choice_support: LanguageModelToolChoiceSupport::ALL,
+        prompt_compaction_strategy: PromptCompactionStrategy::PreserveRequestPrefix,
         supports_streaming_tools: true,
         supports_thinking: true,
         supports_fast_mode: model.supports_priority(),
+        supports_ultrafast_mode: false,
         supports_server_side_compaction: true,
         supports_explicit_compaction: true,
         supported_effort_levels,
