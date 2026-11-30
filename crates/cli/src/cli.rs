@@ -5,6 +5,15 @@ use collections::HashMap;
 pub use ipc_channel::ipc;
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "cli")]
+mod completions;
+#[cfg(feature = "cli")]
+#[cfg_attr(
+    any(target_os = "linux", target_os = "freebsd", target_os = "windows"),
+    allow(dead_code)
+)]
+pub mod frontend;
+
 #[derive(Serialize, Deserialize)]
 pub struct IpcHandshake {
     pub requests: ipc::IpcSender<CliRequest>,
@@ -91,6 +100,12 @@ pub enum CliResponse {
 /// Note that in the main zed binary, this variable is unset after it's read for the first time,
 /// therefore it should always be accessed through the `FORCE_CLI_MODE` static.
 pub const FORCE_CLI_MODE_ENV_VAR_NAME: &str = "ZED_FORCE_CLI_MODE";
+
+/// Environment variable set when a unified Zed binary spawns its GUI worker process.
+///
+/// Unset immediately at GUI startup so child processes invoke CLI mode instead of
+/// bypassing it.
+pub const UNIFIED_CLI_GUI_ENV_VAR_NAME: &str = "ZED_GUI_PROCESS";
 
 /// Abstracts the transport for sending CLI responses (Zed → CLI).
 ///

@@ -252,6 +252,7 @@ windows_resources.workspace = true
 sandbox_linux.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+cli = { workspace = true, features = ["cli"] }
 gpui = { workspace = true, features = ["profiler", "wayland", "x11"] }
 ashpd = { workspace = true, features = ["notification"] }
 image.workspace = true

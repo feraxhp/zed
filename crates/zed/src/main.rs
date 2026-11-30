@@ -221,6 +221,31 @@ fn main() {
     #[cfg(unix)]
     util::prevent_root_execution();
 
+    #[cfg(not(target_os = "windows"))]
+    if let Ok(socket) = std::env::var("ZED_ASKPASS_SOCKET") {
+        askpass::main_from_args(&socket, std::env::args().skip(1));
+        return;
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    if !should_run_gui_or_helper() {
+        if let Err(error) = cli::frontend::run(cli::frontend::FrontendOptions::unified(env!(
+            "CARGO_PKG_VERSION"
+        ))) {
+            eprintln!("error: {error:#}");
+            process::exit(1);
+        }
+        return;
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    unsafe {
+        // Clear the internal GUI worker marker before spawning any threads or child
+        // processes so shells and tools inside Zed invoke CLI mode rather than
+        // bypassing the single-instance/background launcher frontend.
+        std::env::remove_var(cli::UNIFIED_CLI_GUI_ENV_VAR_NAME);
+    }
+
     let args = Args::parse();
 
     // `zed --askpass` Makes zed operate in nc/netcat mode for use with askpass
@@ -2157,6 +2182,43 @@ pub(crate) static FORCE_CLI_MODE: LazyLock<bool> = LazyLock::new(|| {
     unsafe { std::env::remove_var(FORCE_CLI_MODE_ENV_VAR_NAME) };
     env_var
 });
+
+/// Returns whether the process should execute directly as the GUI worker or an
+/// internal helper invocation instead of running the CLI frontend.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn should_run_gui_or_helper() -> bool {
+    let has_gui_env = std::env::var_os(cli::UNIFIED_CLI_GUI_ENV_VAR_NAME).is_some()
+        || std::env::var_os(FORCE_CLI_MODE_ENV_VAR_NAME).is_some();
+    has_gui_env || args_bypass_cli(std::env::args_os().skip(1))
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn args_bypass_cli(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> bool {
+    for argument in arguments {
+        if argument == "--" {
+            break;
+        }
+        let Some(argument) = argument.to_str() else {
+            continue;
+        };
+        if argument.starts_with("zed-cli://")
+            || matches!(
+                argument,
+                "--crash-handler"
+                    | "--printenv"
+                    | "--dump-all-actions"
+                    | "--system-specs"
+                    | "--askpass"
+            )
+            || argument.starts_with("--crash-handler=")
+            || argument.starts_with("--askpass=")
+        {
+            return true;
+        }
+    }
+
+    false
+}
 
 fn stdout_is_a_pty() -> bool {
     !*FORCE_CLI_MODE && io::stdout().is_terminal()
