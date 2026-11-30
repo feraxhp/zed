@@ -154,6 +154,27 @@ impl<'a> TinySkiaColorPainter<'a> {
         pen.finish()
     }
 
+    fn push_clip_path(&mut self, path: Option<&Path>) {
+        let width = self.current_pixmap().width();
+        let height = self.current_pixmap().height();
+        let Some(path) = path else {
+            self.clip_masks.push(Mask::new(width, height));
+            return;
+        };
+        let mask = match self.current_mask() {
+            Some(parent) => {
+                let mut m = parent.clone();
+                m.intersect_path(path, FillRule::Winding, true, self.current_transform());
+                Some(m)
+            }
+            None => Mask::new(width, height).map(|mut m| {
+                m.fill_path(path, FillRule::Winding, true, self.current_transform());
+                m
+            }),
+        };
+        self.clip_masks.push(mask);
+    }
+
     fn current_pixmap(&mut self) -> &mut Pixmap {
         self.layers.last_mut().expect("layers underflow")
     }
@@ -288,57 +309,14 @@ impl<'a> ColorPainter for TinySkiaColorPainter<'a> {
     }
 
     fn push_clip_glyph(&mut self, glyph_id: SkrifaGlyphId) {
-        if let Some(path) = self.glyph_path(glyph_id) {
-            let width = self.current_pixmap().width();
-            let height = self.current_pixmap().height();
-            let mask = match self.current_mask() {
-                Some(parent) => {
-                    let mut m = parent.clone();
-                    m.intersect_path(&path, FillRule::Winding, true, self.current_transform());
-                    m
-                }
-                None => {
-                    if let Some(mut m) = Mask::new(width, height) {
-                        m.fill_path(&path, FillRule::Winding, true, self.current_transform());
-                        m
-                    } else {
-                        self.clip_masks.push(None);
-                        return;
-                    }
-                }
-            };
-            self.clip_masks.push(Some(mask));
-        } else {
-            self.clip_masks.push(None);
-        }
+        let path = self.glyph_path(glyph_id);
+        self.push_clip_path(path.as_ref());
     }
 
     fn push_clip_box(&mut self, clip_box: BoundingBox<f32>) {
-        let width = self.current_pixmap().width();
-        let height = self.current_pixmap().height();
-        let rect = Rect::from_ltrb(clip_box.x_min, clip_box.y_min, clip_box.x_max, clip_box.y_max);
-        if let Some(r) = rect {
-            let path = PathBuilder::from_rect(r);
-            let mask = match self.current_mask() {
-                Some(parent) => {
-                    let mut m = parent.clone();
-                    m.intersect_path(&path, FillRule::Winding, true, self.current_transform());
-                    m
-                }
-                None => {
-                    if let Some(mut m) = Mask::new(width, height) {
-                        m.fill_path(&path, FillRule::Winding, true, self.current_transform());
-                        m
-                    } else {
-                        self.clip_masks.push(None);
-                        return;
-                    }
-                }
-            };
-            self.clip_masks.push(Some(mask));
-        } else {
-            self.clip_masks.push(None);
-        }
+        let path = Rect::from_ltrb(clip_box.x_min, clip_box.y_min, clip_box.x_max, clip_box.y_max)
+            .map(PathBuilder::from_rect);
+        self.push_clip_path(path.as_ref());
     }
 
     fn pop_clip(&mut self) {
@@ -415,6 +393,17 @@ pub fn font_has_colrv1(font_data: &[u8], face_index: u32) -> bool {
     }
 }
 
+/// Checks whether a specific glyph in the font is defined as a COLRv0 or COLRv1 color glyph.
+pub fn has_color_glyph(font_data: &[u8], face_index: u32, glyph_id: u16) -> bool {
+    if let Ok(font) = FontRef::from_index(font_data, face_index) {
+        font.color_glyphs()
+            .get(SkrifaGlyphId::new(glyph_id.into()))
+            .is_some()
+    } else {
+        false
+    }
+}
+
 /// Checks whether a specific glyph in the font is defined as a COLRv1 glyph.
 pub fn has_colrv1_glyph(font_data: &[u8], face_index: u32, glyph_id: u16) -> bool {
     if let Ok(font) = FontRef::from_index(font_data, face_index) {
@@ -434,10 +423,15 @@ pub fn render_colrv1_glyph(
     font_size: f32,
     scale_factor: f32,
 ) -> Option<swash::scale::image::Image> {
+    if !(font_size > 0.0 && scale_factor > 0.0) {
+        return None;
+    }
+
     let font = FontRef::from_index(font_data, face_index).ok()?;
+    let skrifa_glyph_id = SkrifaGlyphId::new(glyph_id.into());
     let colr_glyph = font
         .color_glyphs()
-        .get_with_format(SkrifaGlyphId::new(glyph_id.into()), ColorGlyphFormat::ColrV1)?;
+        .get_with_format(skrifa_glyph_id, ColorGlyphFormat::ColrV1)?;
 
     let head = font.head().ok()?;
     let upem = head.units_per_em() as f32;
@@ -455,10 +449,16 @@ pub fn render_colrv1_glyph(
             hhea.as_ref().map(|h| h.ascender().to_i16() as f32).unwrap_or(upem * 0.8) * scale;
         let descender =
             hhea.as_ref().map(|h| h.descender().to_i16() as f32).unwrap_or(-upem * 0.2) * scale;
+        let advance = font
+            .hmtx()
+            .ok()
+            .and_then(|hmtx| hmtx.advance(skrifa_glyph_id))
+            .map(|adv| adv as f32 * scale)
+            .unwrap_or(font_size * scale_factor);
         BoundingBox {
             x_min: 0.0,
             y_min: descender,
-            x_max: font_size * scale_factor,
+            x_max: advance.max(font_size * scale_factor),
             y_max: ascender,
         }
     });
@@ -487,6 +487,19 @@ pub fn render_colrv1_glyph(
     colr_glyph.paint(location, &mut painter).ok()?;
 
     let pixmap = painter.layers.pop()?;
+    // tiny-skia produces premultiplied RGBA, whereas GPUI's PolychromeSprite
+    // shader expects straight RGBA matching swash's Content::Color output.
+    let mut data = pixmap.take();
+    for pixel in data.chunks_exact_mut(4) {
+        let alpha = pixel[3];
+        if alpha > 0 && alpha < 255 {
+            let a = alpha as u16;
+            pixel[0] = ((pixel[0] as u16 * 255 + a / 2) / a).min(255) as u8;
+            pixel[1] = ((pixel[1] as u16 * 255 + a / 2) / a).min(255) as u8;
+            pixel[2] = ((pixel[2] as u16 * 255 + a / 2) / a).min(255) as u8;
+        }
+    }
+
     Some(swash::scale::image::Image {
         content: swash::scale::image::Content::Color,
         placement: swash::zeno::Placement {
@@ -496,6 +509,6 @@ pub fn render_colrv1_glyph(
             height,
         },
         source: swash::scale::Source::ColorOutline(0),
-        data: pixmap.take(),
+        data,
     })
 }

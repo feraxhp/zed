@@ -36,6 +36,7 @@ smallvec.workspace = true
 swash.workspace = true
 tiny-skia.workspace = true
 unicode-bidi.workspace = true
+unicode-properties = "=0.1.3"
 unicode-segmentation.workspace = true
 gpui_util.workspace = true
 

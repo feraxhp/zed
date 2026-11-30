@@ -7674,6 +7674,7 @@ dependencies = [
  "swash",
  "tiny-skia",
  "unicode-bidi",
+ "unicode-properties",
  "unicode-segmentation",
  "web-sys",
  "wgpu",

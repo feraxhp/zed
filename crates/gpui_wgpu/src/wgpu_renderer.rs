@@ -2724,6 +2724,78 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn headless_renderer_draws_colrv1_emoji_sprite() -> anyhow::Result<()> {
+        use gpui::PlatformTextSystem;
+        let path = std::path::Path::new("/usr/share/fonts/google-noto-color-emoji-fonts/Noto-COLRv1.ttf");
+        if !path.exists() {
+            return Ok(());
+        }
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let ts = crate::CosmicTextSystem::new_without_system_fonts("IBM Plex Sans");
+        ts.add_fonts(vec![std::borrow::Cow::Owned(std::fs::read(path)?)])?;
+        let font_id = ts.font_id(&gpui::font("Noto Color Emoji"))?;
+        let gid = ts.glyph_for_char(font_id, '😊').unwrap();
+        let params = gpui::RenderGlyphParams {
+            font_id,
+            glyph_id: gid,
+            font_size: gpui::px(24.),
+            subpixel_variant: Default::default(),
+            scale_factor: 1.0,
+            is_emoji: true,
+            subpixel_rendering: false,
+            dilation: 0,
+        };
+        let bounds = ts.glyph_raster_bounds(&params)?;
+        let atlas = renderer.sprite_atlas();
+        let tile = atlas
+            .get_or_insert_with(params.clone().into(), &mut || {
+                let (size, bytes) = ts.rasterize_glyph(&params, bounds)?;
+                Ok(Some((size, std::borrow::Cow::Owned(bytes))))
+            })?
+            .unwrap();
+
+        let mut scene = Scene::default();
+        let sprite_bounds = Bounds {
+            origin: Point {
+                x: 4.0.into(),
+                y: 4.0.into(),
+            },
+            size: Size {
+                width: (tile.bounds.size.width.0 as f32).into(),
+                height: (tile.bounds.size.height.0 as f32).into(),
+            },
+        };
+        scene.insert_primitive(PolychromeSprite {
+            order: 0,
+            pad: 0,
+            tile,
+            grayscale: false.into(),
+            opacity: 1.0,
+            bounds: sprite_bounds,
+            content_mask: ContentMask {
+                bounds: Bounds {
+                    origin: Point { x: 0.0.into(), y: 0.0.into() },
+                    size: Size { width: 40.0.into(), height: 40.0.into() },
+                },
+            },
+            corner_radii: Corners::default(),
+        });
+        scene.finish();
+
+        let image = renderer.render_scene_to_image(&scene, device_size(40, 40))?;
+        let yellow_pixels = image
+            .pixels()
+            .filter(|pixel| pixel.0[0] > 180 && pixel.0[1] > 120 && pixel.0[2] < 80)
+            .count();
+        assert!(
+            yellow_pixels > 50,
+            "expected yellow emoji face pixels, got {yellow_pixels}"
+        );
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn headless_renderer_captures_each_requested_size() -> anyhow::Result<()> {
         let mut renderer = WgpuHeadlessRenderer::new()?;
         let mut scene = Scene::default();
